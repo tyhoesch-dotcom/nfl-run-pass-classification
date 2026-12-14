@@ -1,0 +1,864 @@
+---
+title: "NFL Project Code"
+author: "Tyler Hoesch"
+date: "2026-01-28"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r}
+library(nflfastR)
+library(dplyr) 
+library(mltools)  
+library(data.table) 
+library(MASS)
+library(car)
+library(broom)
+library(pROC)
+
+
+# setwd("/Users/tylerhoesch/stat 1223")
+
+pbp25 <- load_pbp(2025)
+pbp24 <- load_pbp(2024)
+pbp23 <- load_pbp(2023)
+
+# Pass = 1
+# Run = 0 
+
+# need to exlcude every play that is not run/pass
+
+run_pass25 <- pbp25 %>%
+filter(play_type %in% c("run", "pass"))
+
+run_pass24 <- pbp24 %>%
+filter(play_type %in% c("run", "pass"))
+
+run_pass23 <- pbp23 %>%
+filter(play_type %in% c("run", "pass"))
+
+#eliminate NA downs from things like 2 point conversions 
+run_pass25 <- pbp25 %>%
+  filter(
+    play_type %in% c("run", "pass"),
+    !is.na(down),
+  )
+
+run_pass24 <- pbp24 %>%
+  filter(
+    play_type %in% c("run", "pass"),
+    !is.na(down),
+  )
+
+run_pass23 <- pbp23 %>%
+  filter(
+    play_type %in% c("run", "pass"),
+    !is.na(down),
+  )
+
+#eliminate data that is a scamble
+
+run_pass25 <- run_pass25 %>%
+  filter(qb_scramble != 1)
+
+run_pass24 <- run_pass24 %>%
+  filter(qb_scramble != 1)
+
+
+run_pass23 <- run_pass23 %>%
+  filter(qb_scramble != 1)
+
+#adjusting to how teams may act different in the 2 minute drill 
+
+run_pass25 <- run_pass25 %>%
+  mutate(two_min_drill = ifelse(half_seconds_remaining <= 120, 1, 0))
+
+run_pass24 <- run_pass24 %>%
+  mutate(two_min_drill = ifelse(half_seconds_remaining <= 120, 1, 0))
+
+run_pass23 <- run_pass23 %>%
+  mutate(two_min_drill = ifelse(half_seconds_remaining <= 120, 1, 0))
+
+#consider redzone 
+
+run_pass25 <- run_pass25 %>%
+  mutate(red_zone = ifelse(yardline_100 <= 20, 1, 0))
+
+run_pass24 <- run_pass24 %>%
+  mutate(red_zone = ifelse(yardline_100 <= 20, 1, 0))
+
+run_pass23 <- run_pass23 %>%
+  mutate(red_zone = ifelse(yardline_100 <= 20, 1, 0))
+
+
+#create binary responses 
+
+run_pass25 <- run_pass25 %>%
+  mutate(pass = ifelse(play_type == "pass", 1, 0))
+
+run_pass24 <- run_pass24 %>%
+  mutate(pass = ifelse(play_type == "pass", 1, 0))
+
+run_pass23 <- run_pass23 %>%
+  mutate(pass = ifelse(play_type == "pass", 1, 0))
+
+
+
+
+
+#combine years 
+
+training <- bind_rows(run_pass24, run_pass25)
+
+training <- training %>%
+  filter(game_half != "Overtime")
+
+run_pass23 <- run_pass23 %>%
+  filter(game_half != "Overtime")
+
+#get data to csv 
+training_clean <- training %>%
+  dplyr::select(play_type, pass, down, ydstogo, yardline_100,
+                score_differential, shotgun, half_seconds_remaining,
+                two_min_drill, no_huddle, red_zone,
+                game_seconds_remaining, game_half,
+                posteam, defteam, game_id)
+
+# write.csv(training_clean, "/Users/tylerhoesch/stat 1223/training_clean.csv", row.names = FALSE)
+
+run_pass23_clean <- run_pass23 %>%
+  dplyr::select(play_type, pass, down, ydstogo, yardline_100,
+                score_differential, shotgun, half_seconds_remaining,
+                two_min_drill, no_huddle, red_zone,
+                game_seconds_remaining, game_half,
+                posteam, defteam, game_id)
+
+# write.csv(run_pass23_clean, "/Users/tylerhoesch/stat 1223/run_pass23_clean.csv", row.names = FALSE)
+
+
+#from slides to fit binary - p=e^B0+Bx / logit(p)=B0+Bx...
+
+model_full1 <- glm(
+  pass ~ factor(down) * ydstogo +
+          yardline_100 +
+          score_differential +
+          shotgun +
+          half_seconds_remaining +
+          two_min_drill +
+          no_huddle +
+          red_zone +
+          factor(game_half),
+  data = training,
+  family = "binomial"
+)
+
+
+summary(model_full1)
+nobs(model_full1)
+
+# observations for 2023 
+length(run_pass23$pass)
+
+# data for training seasons 
+nrow(training)
+mean(training$pass)
+sd(training$pass)
+table(training$pass)
+prop.table(table(training$pass))
+table(training$pass)
+median(training$pass)
+
+# tables
+
+# Get counts
+freq_table <- table(training$pass)
+
+# Convert counts to percentages
+percent_table <- prop.table(freq_table) * 100
+
+# Make barplot with percentages
+barplot(
+  percent_table,
+  names.arg = c("Run", "Pass"),
+  xlab = "Play Type",
+  ylab = "Percentage (%)",
+  main = "Distribution of Play Type in Training Data (2024–2025)",
+  ylim = c(0, 100)  # make sure y-axis goes to 100%
+)
+text(
+  x = seq_along(percent_table),
+  y = percent_table,
+  labels = paste0(round(percent_table, 1), "%"),
+  pos = 3  # puts text above the bars
+)
+
+
+barplot(
+  table(training$pass),
+  names.arg = c("Run", "Pass"),
+  xlab = "Play Type",
+  ylab = "Frequency",
+  main = "Distribution of Play Type in Training Data (2024–2025)"
+)
+
+#yrds to go 
+hist(training$ydstogo,
+     main = "Distribution of Yards to Go",
+     xlab = "Yards to Go")
+
+mean(training$ydstogo)
+median(training$ydstogo)
+sd(training$ydstogo)
+
+#downs 
+mean(training$down)
+median(training$down)
+sd(training$down)
+
+barplot(table(training$down),
+     main = "Distribution of Downs",
+     xlab = "Down",
+     ylab = "Frequency")
+
+#shotgun and no huddle 
+
+# Get counts
+freq_table_shot <- table(training$shotgun)
+
+# Convert counts to percentages
+percent_table_shot <- prop.table(freq_table_shot) * 100
+
+
+barplot(
+  percent_table_shot,
+  names.arg = c("Not shotgun", "Shotgun"),
+  xlab = "Play Formation",
+  ylab = "Percentage (%)",
+  main = "Distribution of Play Formation",
+  ylim = c(0, 100)  # make sure y-axis goes to 100%
+)
+text(
+  x = seq_along(percent_table_shot),
+  y = percent_table_shot,
+  labels = paste0(round(percent_table_shot, 1), "%"),
+  pos = 3  # puts text above the bars
+)
+
+# Create percentage tables
+percent_table_shot <- prop.table(table(training$shotgun)) * 100
+percent_table_huddle <- prop.table(table(training$no_huddle)) * 100
+
+# Combine into one matrix
+percent_matrix <- rbind(
+  Shotgun = percent_table_shot,
+  No_Huddle = percent_table_huddle
+)
+
+# Create grouped barplot
+bar_positions <- barplot(
+  percent_matrix,
+  beside = TRUE,
+  names.arg = c("No", "Yes"),
+  xlab = "Formation Type",
+  ylab = "Percentage (%)",
+  main = "Distribution of Shotgun and No-Huddle Formations",
+  ylim = c(0, 100),
+  legend.text = c("Shotgun", "No Huddle")
+)
+# Add percentage labels
+text(
+  x = bar_positions,
+  y = percent_matrix,
+  labels = paste0(round(percent_matrix, 1), "%"),
+  pos = 3
+)
+
+#half seconds 
+
+hist(training$half_seconds_remaining,
+     main = "Distribution of Half Seconds Remaining",
+     xlab = "Half Seconds Remaining")
+
+mean(training$half_seconds_remaining)
+median(training$half_seconds_remaining)
+sd(training$half_seconds_remaining)
+
+#no huddle
+
+# Get counts
+freq_table_nh <- table(training$no_huddle)
+
+# Convert counts to percentages
+percent_table_nh <- prop.table(freq_table_nh) * 100
+
+
+barplot(
+  percent_table_nh,
+  names.arg = c("Huddle", "No Huddle"),
+  xlab = "Pre Snap Huddle",
+  ylab = "Percentage (%)",
+  main = "Distribution of Pre Snap Huddles",
+  ylim = c(0, 100)  # make sure y-axis goes to 100%
+)
+
+text(
+  x = seq_along(percent_table_nh),
+  y = percent_table_nh,
+  labels = paste0(round(percent_table_nh, 1), "%"),
+  pos = 3  # puts text above the bars
+)
+
+# two min drill 
+
+# Get counts
+freq_table_tm <- table(training$two_min_drill)
+
+# Convert counts to percentages
+percent_table_tm <- prop.table(freq_table_tm) * 100
+
+
+barplot(
+  percent_table_tm,
+  names.arg = c("Regular", "Two Minute Drill"),
+  xlab = "Time Segment",
+  ylab = "Percentage (%)",
+  main = "Distribution of Two Minute Drills",
+  ylim = c(0, 100)  # make sure y-axis goes to 100%
+)
+
+text(
+  x = seq_along(percent_table_tm),
+  y = percent_table_tm,
+  labels = paste0(round(percent_table_tm, 1), "%"),
+  pos = 3  # puts text above the bars
+)
+
+# game half 
+# Get counts
+freq_table_gh <- table(training$game_half)
+
+# Convert counts to percentages
+percent_table_gh <- prop.table(freq_table_gh) * 100
+
+#redzone 
+
+# Get counts
+freq_table_rz <- table(training$red_zone)
+
+# Convert counts to percentages
+percent_table_rz <- prop.table(freq_table_rz) * 100
+
+#score diff 
+
+mean(training$score_differential)
+sd(training$score_differential)
+
+hist(training$score_differential,
+     main = "Distribution of Score Differential",
+     xlab = "Score Differential")
+
+#bivariate graphs 
+
+#yrds to go and pass
+boxplot(
+     ydstogo ~ pass,
+     data = training,
+     xlab = "Play Type",
+     ylab = "Yards to Go",
+     main = "Yards to Go by Play Type")
+
+#down and pass 
+prop.table(
+     table(training$pass, training$down),
+     margin = 2)
+
+ barplot(table(training$pass, training$down),
+     beside = TRUE,
+     legend = TRUE, legend.text = c("Run", "Pass"), xlab = "Down", ylab = "Count", main = "Pass or Run by Down")
+
+ # Create the table
+tbl2 <- table(training$pass, training$down)
+
+# Convert to percentages within each down
+percent_tbl2 <- prop.table(tbl2, margin = 2) * 100
+
+# Store bar positions so labels align correctly
+bp2 <- barplot(
+  percent_tbl2,
+  beside = TRUE,
+  legend.text = c("Run", "Pass"),
+  xlab = "Down",
+  ylab = "Percentage (%)",
+  main = "Pass or Run by Down",
+  ylim = c(0, 100)
+)
+
+# Add percentage labels on top of bars
+text(
+  x = bp2,
+  y = percent_tbl2,
+  labels = paste0(round(percent_tbl2, 1), "%"),
+  pos = 3
+)
+ 
+
+#yards to go and pass
+
+training$yds_group <- cut(
+  training$ydstogo,
+  breaks = c(0, 3, 7, 100),
+  labels = c("Short (1-3)", "Medium (4-7)", "Long (8+)")
+)
+
+tbl3 <- table(training$pass, training$yds_group)
+
+percent_tbl3 <- prop.table(tbl3, margin = 2) * 100
+
+bp3 <- barplot(
+  percent_tbl3,
+  beside = TRUE,
+  legend.text = c("Run", "Pass"),
+  xlab = "Yards to Go Category",
+  ylab = "Percentage (%)",
+  main = "Pass or Run by Yards to Go",
+  ylim = c(0, 100)
+)
+
+text(
+  bp3,
+  percent_tbl3,
+  labels = paste0(round(percent_tbl3, 1), "%"),
+  pos = 3
+)
+
+
+
+#shotgun and nu huddle with pass 
+
+# Convert variables to factors with proper labels
+training$pass <- factor(training$pass, levels = c(0,1), labels = c("Run","Pass"))
+training$shotgun <- factor(training$shotgun, levels = c(0,1),
+                           labels = c("Not Shotgun","Shotgun"))
+training$no_huddle <- factor(training$no_huddle, levels = c(0,1),
+                             labels = c("Huddle","No Huddle"))
+
+# Percent pass/run within each category
+shot_pass_table <- prop.table(
+  table(training$pass, training$shotgun),
+  margin = 2
+) * 100
+
+huddle_pass_table <- prop.table(
+  table(training$pass, training$no_huddle),
+  margin = 2
+) * 100
+
+# Combine into matrix
+combined_matrix <- rbind(
+  "Not Shotgun" = shot_pass_table[,1],
+  "Shotgun"     = shot_pass_table[,2],
+  "Huddle"      = huddle_pass_table[,1],
+  "No Huddle"   = huddle_pass_table[,2]
+)
+
+# Plot
+bar_positions <- barplot(
+    t(combined_matrix),
+    beside = TRUE,
+    xlab = "Formation / Huddle Type",
+    ylab = "Percentage (%)",
+    main = "Pass vs Run Distribution by Formation and Huddle",
+    ylim = c(0, 110),
+    legend.text = c("Run", "Pass"),
+    args.legend = list(x = "topright"),
+    las = 0
+)
+
+# add percentage labels on top of bars
+text(x = bar_positions,
+     y = t(combined_matrix) + 3,
+     labels = paste0(round(t(combined_matrix), 1), "%"),
+     cex = 0.7)
+
+# correlation matrix 
+contvars <- training %>%
+  dplyr::select(ydstogo,
+                yardline_100,
+                score_differential,
+                shotgun,
+                half_seconds_remaining,
+                two_min_drill,
+                no_huddle,
+                red_zone)
+
+## cor_matrix <- cor(contvars, use = "complete.obs")
+## round(cor_matrix, 3)
+#strong negative correlation between red zone and yardline of -0.696  
+#moderate negative of -0.520 between 2 min drill and half seconds 
+
+# check VIF 
+training$log_ydstogo <- log(training$ydstogo)
+training$log_yardline <- log(training$yardline_100)
+training$log_score_diff <- log(abs(training$score_differential) + 1)
+training$log_half_seconds <- log(training$half_seconds_remaining + 1)
+
+model_full <- glm(
+  pass ~ factor(down) * log_ydstogo +
+          yardline_100 +
+          log_score_diff +
+          shotgun +
+          log_half_seconds +
+          two_min_drill +
+          no_huddle +
+          red_zone +
+          factor(game_half),
+  data = training,
+  family = "binomial"
+)
+
+model_vif_check <- glm(
+  pass ~ factor(down) +
+          ydstogo +
+          yardline_100 +
+          score_differential +
+          shotgun +
+          half_seconds_remaining +
+          two_min_drill +
+          no_huddle +
+          red_zone +
+          factor(game_half),
+  data = training,
+  family = "binomial"
+)
+
+alias(model_vif_check)
+
+vif(model_vif_check)
+
+# all values are below 2 which is well below most acceptable thresholds of 4 or 5 so no multicolinearity issues 
+
+# cooks distance 
+cooks_d <- cooks.distance(model_full)
+
+#threshold of 4/n
+threshold <- 4 / nrow(training)
+
+# how many are influential
+sum(cooks_d > threshold)
+
+# which observations are they
+influential <- which(cooks_d > threshold)
+
+# view 
+training[influential, ] %>%
+  dplyr::select(posteam, defteam, down, ydstogo, yardline_100, 
+                score_differential, shotgun, play_type, 
+                two_min_drill, no_huddle, desc)
+training_NI <- training[-influential, ]
+
+
+model_full_NI <- glm(
+  pass ~ factor(down) * ydstogo +
+          yardline_100 +
+          score_differential +
+          shotgun +
+          half_seconds_remaining +
+          two_min_drill +
+          no_huddle +
+          red_zone +
+          factor(game_half),
+  data = training_NI,
+  family = "binomial"
+)
+
+summary(model_full_NI)
+summary(model_full)
+
+# noteable difference especially in 4th downs, will still keep them since they are football plays and real data 
+
+#check linearity 
+
+
+linearity_model <- glm(
+  pass ~ factor(down) +
+          ydstogo +
+          ydstogo:log_ydstogo +
+          yardline_100 +
+          yardline_100:log_yardline +
+          score_differential +
+          score_differential:log_score_diff +
+          half_seconds_remaining +
+          half_seconds_remaining:log_half_seconds,
+  data = training,
+  family = "binomial"
+)
+
+summary(linearity_model)
+
+training$log_ydstogo <- log(training$ydstogo)
+
+training$log_score_diff <- log(abs(training$score_differential) + 1)
+
+training$log_half_seconds <- log(training$half_seconds_remaining + 1)
+
+model_full <- glm(
+  pass ~ factor(down) * log_ydstogo +
+          yardline_100 +
+          log_score_diff +
+          shotgun +
+          log_half_seconds +
+          two_min_drill +
+          no_huddle +
+          red_zone +
+          factor(game_half),
+  data = training,
+  family = "binomial"
+)
+
+
+
+summary(model_full)
+
+# transform 2023
+run_pass23 <- run_pass23 %>%
+  mutate(
+    log_ydstogo = log(ydstogo),
+    log_half_seconds = log(half_seconds_remaining)
+  )
+
+#backwards selection 
+model_back <- stepAIC(model_full, direction = "backward", trace = TRUE)
+
+
+# go with this model after backwards selection using AIC
+
+
+model_reduced <- glm(
+  pass ~ factor(down) +
+       log_ydstogo +
+       yardline_100 +
+       shotgun +
+       log_half_seconds +
+       two_min_drill +
+       no_huddle +
+       factor(down):log_ydstogo,
+  data = training,
+  family = "binomial"
+)
+
+nobs(model_reduced)
+summary(model_reduced)
+exp(coef(model_reduced))
+
+
+# Deviance difference
+D <- model_reduced$null.deviance - model_reduced$deviance
+
+# Degrees of freedom difference
+df <- model_reduced$df.null - model_reduced$df.residual
+
+# p-value
+p_value <- 1 - pchisq(D, df)
+
+format.pval(p_value, digits = 6, scientific = TRUE)
+
+anova(model_reduced, test = "Chisq")
+
+prop.table(table(run_pass23$pass)) #shows what accuracy we want to beat 
+
+# r squared 
+
+# Null model (intercept only)
+model_null <- glm(pass ~ 1, data = training, family = "binomial")
+
+# Full model
+model_full1 <- model_reduced  # your model
+
+# McFadden R^2
+ll_null <- logLik(model_null)
+ll_full <- logLik(model_full1)
+
+r2_mcfadden <- 1 - (as.numeric(ll_full) / as.numeric(ll_null))
+r2_mcfadden 
+
+#exp coefs table 
+
+tidy_model <- broom::tidy(model_reduced) %>%
+  mutate(
+    Odds_Ratio = exp(estimate),                 
+    CI_Lower = exp(estimate - 1.96 * std.error),  
+    CI_Upper = exp(estimate + 1.96 * std.error),  
+    p_value = signif(p.value, 3)        
+  ) %>%
+  dplyr::select(term, Odds_Ratio, CI_Lower, CI_Upper, p_value)
+
+# Optional: round for readability
+tidy_model <- tidy_model %>%
+  mutate(
+    Odds_Ratio = round(Odds_Ratio, 2),
+    CI_Lower = round(CI_Lower, 2),
+    CI_Upper = round(CI_Upper, 2)
+  )
+
+tidy_model
+
+
+
+# compare to 2023 with model_reduced 
+
+run_pass23 <- run_pass23 |>
+  mutate(
+    shotgun = factor(
+      ifelse(shotgun == 1, "Shotgun", "Not Shotgun"),
+      levels = c("Not Shotgun", "Shotgun")
+    ),
+    no_huddle = factor(
+      ifelse(no_huddle == 1, "No Huddle", "Huddle"),
+      levels = c("Huddle", "No Huddle")
+    )
+  )
+
+model_reduced <- glm(
+  pass ~ factor(down) +
+       log_ydstogo +
+       yardline_100 +
+       shotgun +
+       log_half_seconds +
+       two_min_drill +
+       no_huddle +
+       factor(down):log_ydstogo,
+  data = training,
+  family = "binomial"
+)
+
+## auc and roc curve 
+
+pred_probs_final <- predict(model_reduced, newdata = run_pass23, type = "response")
+roc_final <- roc(run_pass23$pass, pred_probs_final)
+auc(roc_final)
+
+# compare to 2023 with model_reduced 
+
+test <- predict(model_reduced, newdata = run_pass23, type = "response")
+
+predictions_23_0.5 <- ifelse(test > 0.5, 1, 0)
+
+conf_matrix_0.5 <- table(Predicted = predictions_23_0.5,
+      Actual = run_pass23$pass)
+conf_matrix_0.5
+
+library(knitr)
+
+#  confusion matrix
+conf_matrix_0.5 <- matrix(c(7257, 3178, 6406, 17359),
+                          nrow = 2, byrow = TRUE,
+                          dimnames = list("Predicted" = c("Run (0)", "Pass (1)"),
+                                          "Actual" = c("Run (0)", "Pass (1)")))
+
+# Convert to data frame for nicer printing
+conf_df <- as.data.frame(conf_matrix_0.5) %>%
+  tibble::rownames_to_column(var = "Predicted")
+
+# Print nicely
+knitr::kable(conf_df, caption = "Confusion Matrix for Pass Prediction (Threshold = 0.5)")
+
+conf_percent <- prop.table(conf_matrix_0.5, 1) * 100  # row percentages
+conf_percent_df <- as.data.frame(round(conf_percent, 1)) %>%
+  tibble::rownames_to_column(var = "Predicted")
+
+knitr::kable(conf_percent_df, caption = "Confusion Matrix (%)")
+
+#accuracy 
+mean(predictions_23_0.5 == run_pass23$pass, na.rm = TRUE)
+
+#Matthews Correlation Coefficient
+mcc(preds = as.factor(predictions_23_0.5), 
+    actuals = as.factor(run_pass23$pass))
+
+#calc values 
+TN_0.5 <- conf_matrix_0.5[1,1]  # predicted run, actual run
+FN_0.5 <- conf_matrix_0.5[1,2]  # predicted run, actual pass
+FP_0.5 <- conf_matrix_0.5[2,1]  # predicted pass, actual run
+TP_0.5 <- conf_matrix_0.5[2,2]  # predicted pass, actual pass
+
+#sensitivity - correct pass 
+sensitivity_0.5 <- TP_0.5 / (TP_0.5 + FN_0.5)
+sensitivity_0.5
+
+#specificity - correct run 
+specificity_0.5 <- TN_0.5 / (TN_0.5 + FP_0.5)
+specificity_0.5
+
+
+
+# find which one to use by plotting 
+actuals <- as.factor(run_pass23$pass)
+predicted_probs <- predict(model_reduced, newdata = run_pass23, type = "response")
+
+thresholds <- seq(0, 1, by = 0.01)
+
+mcc_values <- sapply(thresholds, function(t) {
+  preds <- as.factor(ifelse(predicted_probs > t, 1, 0))
+  mcc(preds = preds, actuals = actuals)
+})
+
+plot(thresholds, mcc_values, type = "l", lwd = 2,
+     xlab = "Probability Threshold", ylab = "MCC",
+     main = "MCC vs Probability Threshold")
+abline(v = thresholds[which.max(mcc_values)], col = "red", lty = 2) # mark max MCC
+points(thresholds[which.max(mcc_values)], max(mcc_values), col = "red", pch = 19)
+
+max_idx <- which.max(mcc_values)
+optimal_threshold <- thresholds[max_idx]
+
+cat("Optimal threshold:", optimal_threshold, "\n")
+
+#using optimal 0.65 
+
+predictions_23_0.65 <- ifelse(test > 0.65, 1, 0)
+
+conf_matrix_0.65 <- table(Predicted = predictions_23_0.65,
+      Actual = run_pass23$pass)
+conf_matrix_0.65
+
+#conf matrix 
+
+conf_matrix_0.65 <- matrix(c(11022, 7819, 2641, 12718),
+                           nrow = 2, byrow = TRUE,
+                           dimnames = list("Predicted" = c("Run (0)", "Pass (1)"),
+                                           "Actual" = c("Run (0)", "Pass (1)")))
+
+# row percentages
+conf_percent_0.65 <- prop.table(conf_matrix_0.65, 1) * 100  # row percentages
+conf_percent_df_0.65 <- as.data.frame(round(conf_percent_0.65, 1)) %>%
+  tibble::rownames_to_column(var = "Predicted")
+
+# Print nicely
+knitr::kable(conf_percent_df_0.65, caption = "Confusion Matrix (%) at Threshold 0.65")
+
+#accuracy 
+mean(predictions_23_0.65 == run_pass23$pass, na.rm = TRUE)
+
+#Matthews Correlation Coefficient
+mcc(preds = as.factor(predictions_23_0.65), 
+    actuals = as.factor(run_pass23$pass))
+
+#calc values 
+TN_0.65 <- conf_matrix_0.65[1,1]  # predicted run, actual run
+FN_0.65 <- conf_matrix_0.65[1,2]  # predicted run, actual pass
+FP_0.65 <- conf_matrix_0.65[2,1]  # predicted pass, actual run
+TP_0.65 <- conf_matrix_0.65[2,2]  # predicted pass, actual pass
+
+#sensitivity - correct pass 
+sensitivity_0.65 <- TP_0.65 / (TP_0.65 + FN_0.65)
+sensitivity_0.65
+
+#specificity - correct run 
+specificity_0.65 <- TN_0.65 / (TN_0.65 + FP_0.65)
+specificity_0.65
+
+
+
+
+```
